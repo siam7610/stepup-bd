@@ -6,7 +6,7 @@
 
 **Architecture:** One Next.js App Router app. All money/status/allocation rules live in pure TypeScript modules under `src/lib/domain/` (unit tested, no I/O). Server modules under `src/server/` wrap those rules with database access through Drizzle ORM; pages and server actions call only `src/server/`. Database is PGlite (embedded Postgres) for local dev and tests, Neon Postgres in production. Same schema and migrations for both.
 
-**Tech Stack:** Next.js 16 (App Router, TypeScript, server actions), React 19, Tailwind CSS 4, Drizzle ORM + drizzle-kit, `@electric-sql/pglite` (dev/test), `@neondatabase/serverless` (prod), `jose` + `bcryptjs` (admin session), `zod` (input validation), Vitest, `@opennextjs/cloudflare` (deploy target).
+**Tech Stack:** Next.js 16 (App Router, TypeScript, server actions), React 19, Tailwind CSS 4, Drizzle ORM + drizzle-kit, `@electric-sql/pglite` (dev/test), `@neondatabase/serverless` (prod), `jose` + WebCrypto PBKDF2 (admin session), `zod` (input validation), Vitest, `@opennextjs/cloudflare` (deploy target).
 
 **Spec:** `docs/superpowers/specs/2026-12-06-stepup-bd-design.md`
 

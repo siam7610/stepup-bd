@@ -6,10 +6,12 @@ import { getDb } from "@/db/client";
 import { getAdminProduct, listBatches } from "@/server/admin";
 import { listCategories } from "@/server/catalog";
 import { getSettings } from "@/server/settings";
+import { requireAdmin } from "@/server/auth";
 
 export const metadata: Metadata = { title: "Edit product" };
 
 export default async function EditProductPage({ params }: { params: Promise<{ id: string }> }) {
+  await requireAdmin();
   const { id } = await params;
   const db = await getDb();
   const [product, categories, batches, settings] = await Promise.all([

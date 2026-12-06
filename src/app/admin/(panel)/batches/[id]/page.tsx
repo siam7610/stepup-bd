@@ -6,11 +6,13 @@ import { BatchForm } from "@/components/admin/BatchForm";
 import { card } from "@/components/ui";
 import { getDb } from "@/db/client";
 import { getBatch, getBatchArrivalSheet } from "@/server/admin";
+import { requireAdmin } from "@/server/auth";
 
 export const metadata: Metadata = { title: "Batch" };
 const STATUS: Record<string, string> = { ORDERING: "Taking pre-orders", IN_TRANSIT: "In transit from China", ARRIVED: "Arrived" };
 
 export default async function BatchPage({ params }: { params: Promise<{ id: string }> }) {
+  await requireAdmin();
   const { id } = await params;
   const db = await getDb();
   const [batch, rows] = await Promise.all([getBatch(db, id), getBatchArrivalSheet(db, id)]);

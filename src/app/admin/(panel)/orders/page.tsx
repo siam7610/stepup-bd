@@ -7,11 +7,13 @@ import { formatTaka } from "@/lib/domain/money";
 import { ORDER_STATUS_LABEL } from "@/lib/domain/orderStatus";
 import { METHOD_LABEL, type OrderStatus } from "@/lib/domain/types";
 import { listOrders } from "@/server/admin";
+import { requireAdmin } from "@/server/auth";
 
 export const metadata: Metadata = { title: "Orders" };
 const dt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Dhaka" });
 
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  await requireAdmin();
   const sp = await searchParams;
   const status = sp.status && sp.status in ORDER_STATUS_LABEL ? (sp.status as OrderStatus) : undefined;
   const page = Math.max(1, Number(sp.page) || 1);

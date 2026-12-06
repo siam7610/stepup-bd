@@ -5,8 +5,10 @@ import { getDb } from "@/db/client";
 import { formatTaka } from "@/lib/domain/money";
 import { dashboardStats, listBatches, listPendingPayments } from "@/server/admin";
 import { expireStaleOrders } from "@/server/orders";
+import { requireAdmin } from "@/server/auth";
 
 export default async function AdminDashboard() {
+  await requireAdmin();
   const db = await getDb();
   await expireStaleOrders(db);
   const [stats, pending, batches] = await Promise.all([dashboardStats(db), listPendingPayments(db), listBatches(db)]);

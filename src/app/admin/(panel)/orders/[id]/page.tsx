@@ -9,10 +9,12 @@ import { formatTaka } from "@/lib/domain/money";
 import { nextStatuses, ORDER_STATUS_LABEL } from "@/lib/domain/orderStatus";
 import { METHOD_LABEL, ZONE_LABEL } from "@/lib/domain/types";
 import { getOrderView } from "@/server/orders";
+import { requireAdmin } from "@/server/auth";
 
 export const metadata: Metadata = { title: "Order" };
 
 export default async function AdminOrderPage({ params }: { params: Promise<{ id: string }> }) {
+  await requireAdmin();
   const order = await getOrderView(await getDb(), (await params).id);
   if (!order) notFound();
   return (

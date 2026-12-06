@@ -43,11 +43,22 @@ export async function verifyPayment(db: Db, paymentId: string, now = new Date())
       throw new AdminError(`Order is "${ORDER_STATUS_LABEL[o.status]}" and can't take a payment now`);
     }
     const next = statusAfterVerification(await hasUnarrivedPreOrder(tx, o.id));
-    await tx.update(payments).set({ status: "VERIFIED", verifiedAt: now }).where(eq(payments.id, p.id));
-    await tx
+    // Conditional updates: a second click (or the expiry job) racing this one changes 0 rows and aborts.
+    const claimed = await tx
+      .update(payments)
+      .set({ status: "VERIFIED", verifiedAt: now })
+      .where(and(eq(payments.id, p.id), eq(payments.status, "PENDING_VERIFICATION")))
+      .returning({ id: payments.id });
+    if (!claimed.length) throw new AdminError("This payment was already handled");
+    // Money beyond what is still owed now (e.g. a pre-order line was dropped at arrival) is owed back.
+    const excess = Math.max(0, p.amount - Math.max(0, o.payNow - o.amountPaid));
+    const moved = await tx
       .update(orders)
-      .set({ status: next, amountPaid: sql`${orders.amountPaid} + ${p.amount}`, expiresAt: null, updatedAt: now })
-      .where(eq(orders.id, o.id));
+      .set({ status: next, amountPaid: sql`${orders.amountPaid} + ${p.amount}`,
+        refundDue: sql`${orders.refundDue} + ${excess}`, expiresAt: null, updatedAt: now })
+      .where(and(eq(orders.id, o.id), eq(orders.status, "PENDING_VERIFICATION")))
+      .returning({ id: orders.id });
+    if (!moved.length) throw new AdminError("This order changed meanwhile. Reload and try again.");
     await tx.insert(orderEvents).values({
       orderId: o.id, status: next, note: `Payment of ৳${p.amount} verified (${p.trxId})`, createdAt: now,
     });
@@ -62,9 +73,17 @@ export async function rejectPayment(db: Db, paymentId: string, reason: string, n
     if (!p) throw new AdminError("Payment not found");
     if (p.status !== "PENDING_VERIFICATION") throw new AdminError("This payment was already handled");
     const [o] = await tx.select().from(orders).where(eq(orders.id, p.orderId));
-    await tx.update(payments).set({ status: "REJECTED", rejectReason: reason || null }).where(eq(payments.id, p.id));
+    const claimed = await tx
+      .update(payments)
+      .set({ status: "REJECTED", rejectReason: reason || null })
+      .where(and(eq(payments.id, p.id), eq(payments.status, "PENDING_VERIFICATION")))
+      .returning({ id: payments.id });
+    if (!claimed.length) throw new AdminError("This payment was already handled");
     if (o.status === "PENDING_VERIFICATION") {
-      await tx.update(orders).set({ status: "PAYMENT_REJECTED", updatedAt: now }).where(eq(orders.id, o.id));
+      await tx
+        .update(orders)
+        .set({ status: "PAYMENT_REJECTED", updatedAt: now })
+        .where(and(eq(orders.id, o.id), eq(orders.status, "PENDING_VERIFICATION")));
       await tx.insert(orderEvents).values({
         orderId: o.id, status: "PAYMENT_REJECTED", note: reason || "Payment could not be verified", createdAt: now,
       });
@@ -115,11 +134,15 @@ export async function setOrderStatus(
     }
     const patch: Partial<typeof orders.$inferInsert> = { status: to, updatedAt: now, expiresAt: null };
     if (courierTracking?.trim()) patch.courierTracking = courierTracking.trim();
-    if (to === "CANCELLED") {
-      if (o.status !== "SHIPPED") await releaseOrderStock(tx, o.id);
-      patch.refundDue = o.amountPaid;
-    }
-    await tx.update(orders).set(patch).where(eq(orders.id, o.id));
+    if (to === "CANCELLED") patch.refundDue = o.amountPaid;
+    // Only applies if nobody changed the status since we read it, so a double click can't apply twice.
+    const moved = await tx
+      .update(orders)
+      .set(patch)
+      .where(and(eq(orders.id, o.id), eq(orders.status, o.status)))
+      .returning({ id: orders.id });
+    if (!moved.length) throw new AdminError("This order changed meanwhile. Reload and try again.");
+    if (to === "CANCELLED" && o.status !== "SHIPPED") await releaseOrderStock(tx, o.id);
     await tx.insert(orderEvents).values({ orderId: o.id, status: to, note: note?.trim() || null, createdAt: now });
     const event: NotifyEvent | null = to === "SHIPPED" ? "SHIPPED" : to === "CANCELLED" ? "CANCELLED" : to === "ARRIVED" ? "ARRIVED" : null;
     return event ? { orderNumber: o.orderNumber, phone: o.phone, event } : null;
@@ -175,7 +198,8 @@ export async function listOrders(
 // ---------- Batches ----------
 
 export interface ArrivalReport {
-  refunds: { orderNumber: string; phone: string; amount: number; items: string[] }[];
+  /** verified=false: the advance was never confirmed received, so nothing is owed; check the payment first. */
+  refunds: { orderNumber: string; phone: string; amount: number; verified: boolean; items: string[] }[];
   arrivedOrders: string[];
 }
 
@@ -189,9 +213,15 @@ export async function receiveBatch(
   db: Db, batchId: string, receivedInput: Record<string, number>, now = new Date(),
 ): Promise<ArrivalReport> {
   const { report, notices } = await db.transaction(async (tx) => {
-    const [batch] = await tx.select().from(batches).where(eq(batches.id, batchId));
-    if (!batch) throw new AdminError("Batch not found");
-    if (batch.status === "ARRIVED") throw new AdminError("This batch is already marked arrived");
+    const [existing] = await tx.select({ id: batches.id }).from(batches).where(eq(batches.id, batchId));
+    if (!existing) throw new AdminError("Batch not found");
+    // Claim the batch first: a second submit changes 0 rows and stops here.
+    const [batch] = await tx
+      .update(batches)
+      .set({ status: "ARRIVED", arrivedAt: now, updatedAt: now })
+      .where(and(eq(batches.id, batchId), ne(batches.status, "ARRIVED")))
+      .returning();
+    if (!batch) throw new AdminError("This batch is already marked arrived");
 
     const batchProducts = await tx.select().from(products).where(eq(products.batchId, batchId));
     const productIds = batchProducts.map((p) => p.id);
@@ -243,22 +273,27 @@ export async function receiveBatch(
           .from(orderItems)
           .where(and(eq(orderItems.orderId, o.id), eq(orderItems.cancelled, false)));
         const items = dropped.map((l) => `${l.productName} (${l.variantLabel}) × ${l.qty}`);
+        // Only money we verified is owed back; an unverified advance just stops being due.
+        const verified = o.amountPaid > 0;
+        const owed = verified ? advance : 0;
+        const refundNote = verified ? `৳${advance} will be refunded.` : "No advance was received for it, so nothing is due.";
         if (remaining.length === 0) {
           await tx
             .update(orders)
-            .set({ status: "CANCELLED", refundDue: sql`${orders.refundDue} + ${advance}`, subtotal: 0, total: 0,
-              payOnDelivery: 0, expiresAt: null, updatedAt: now })
+            .set({ status: "CANCELLED", refundDue: sql`${orders.refundDue} + ${owed}`, subtotal: 0, total: 0,
+              payNow: verified ? orders.payNow : 0, payOnDelivery: 0, expiresAt: null, updatedAt: now })
             .where(eq(orders.id, o.id));
           await tx.insert(orderEvents).values({
             orderId: o.id, status: "CANCELLED", createdAt: now,
-            note: `Not enough units arrived in ${batch.code}. Advance of ৳${advance} will be refunded.`,
+            note: `Not enough units arrived in ${batch.code}. ${refundNote}`,
           });
           notices.push({ orderNumber: o.orderNumber, phone: o.phone, event: "CANCELLED" });
         } else {
           await tx
             .update(orders)
             .set({
-              refundDue: sql`${orders.refundDue} + ${advance}`,
+              refundDue: sql`${orders.refundDue} + ${owed}`,
+              payNow: verified ? orders.payNow : sql`greatest(${orders.payNow} - ${advance}, 0)`,
               subtotal: sql`${orders.subtotal} - ${lineTotal}`,
               total: sql`${orders.total} - ${lineTotal}`,
               payOnDelivery: sql`greatest(${orders.payOnDelivery} - ${lineTotal - advance}, 0)`,
@@ -267,19 +302,16 @@ export async function receiveBatch(
             .where(eq(orders.id, o.id));
           await tx.insert(orderEvents).values({
             orderId: o.id, status: o.status, createdAt: now,
-            note: `Short shipment: ${items.join(", ")} cancelled. ৳${advance} will be refunded.`,
+            note: `Short shipment: ${items.join(", ")} cancelled. ${refundNote}`,
           });
         }
         if (advance > 0) {
-          report.refunds.push({ orderNumber: o.orderNumber, phone: o.phone, amount: advance, items });
-          notices.push({ orderNumber: o.orderNumber, phone: o.phone, event: "REFUND_DUE" });
+          report.refunds.push({ orderNumber: o.orderNumber, phone: o.phone, amount: advance, verified, items });
+          if (verified) notices.push({ orderNumber: o.orderNumber, phone: o.phone, event: "REFUND_DUE" });
         }
         if (remaining.length === 0) continue;
       }
     }
-
-    // Mark the batch arrived before deciding which orders are fully ready.
-    await tx.update(batches).set({ status: "ARRIVED", arrivedAt: now, updatedAt: now }).where(eq(batches.id, batchId));
 
     for (const { o } of byOrder.values()) {
       const [fresh] = await tx.select({ status: orders.status }).from(orders).where(eq(orders.id, o.id));

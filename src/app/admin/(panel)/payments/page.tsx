@@ -4,10 +4,12 @@ import { card } from "@/components/ui";
 import { getDb } from "@/db/client";
 import { listPendingPayments } from "@/server/admin";
 import { expireStaleOrders } from "@/server/orders";
+import { requireAdmin } from "@/server/auth";
 
 export const metadata: Metadata = { title: "Payments" };
 
 export default async function PaymentsPage() {
+  await requireAdmin();
   const db = await getDb();
   await expireStaleOrders(db);
   const pending = await listPendingPayments(db);

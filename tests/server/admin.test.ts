@@ -107,7 +107,7 @@ describe("receiveBatch", () => {
     expect(cancelled.status).toBe("CANCELLED");
     expect(cancelled.refundDue).toBe(2205); // ceil(3 × 2450 × 30%)
     expect(report.refunds).toEqual([
-      { orderNumber: c, phone: "01712345678", amount: 2205, items: ["AirStride Running Sneakers (Size 42) × 3"] },
+      { orderNumber: c, phone: "01712345678", amount: 2205, verified: true, items: ["AirStride Running Sneakers (Size 42) × 3"] },
     ]);
     expect(report.arrivedOrders.sort()).toEqual([a, b].sort());
 
@@ -194,4 +194,71 @@ test("an unpaid pre-order filled at arrival puts its units on the shelf when it 
   expect(await expireStaleOrders(db, at(25 * 60))).toBe(1);
   expect((await orderRow(db, orderNumber)).status).toBe("EXPIRED");
   expect((await getVariant(db, variant.id)).stock).toBe(5);
+});
+
+describe("admin actions applied twice", () => {
+  test("a payment verified twice is only counted once", async () => {
+    const db = await seededDb();
+    const { variant } = await variantOf(db, "oversized-cotton-tee", "M");
+    const { orderNumber } = await placeOrder(db, checkout({ method: "BKASH", lines: [{ variantId: variant.id, qty: 1 }],
+      payment: { senderNumber: "01811111111", trxId: trx() } }), T0);
+    const { payment } = await paymentOf(db, orderNumber);
+    const results = await Promise.allSettled([verifyPayment(db, payment.id), verifyPayment(db, payment.id)]);
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+    expect((await orderRow(db, orderNumber)).amountPaid).toBe(payment.amount);
+  });
+
+  test("cancelling twice returns stock once", async () => {
+    const db = await seededDb();
+    const { variant } = await variantOf(db, "oversized-cotton-tee", "M");
+    const { orderNumber } = await placeOrder(db, checkout({ lines: [{ variantId: variant.id, qty: 2 }] }), T0);
+    const id = (await orderRow(db, orderNumber)).id;
+    await Promise.allSettled([setOrderStatus(db, id, "CANCELLED"), setOrderStatus(db, id, "CANCELLED")]);
+    expect((await getVariant(db, variant.id)).stock).toBe(10);
+  });
+
+  test("receiving a batch twice adds stock once", async () => {
+    const db = await seededDb();
+    const { product, variant } = await variantOf(db, "airstride-running-sneakers", "Size 42");
+    const results = await Promise.allSettled([
+      receiveBatch(db, product.batchId!, { [variant.id]: 5 }), receiveBatch(db, product.batchId!, { [variant.id]: 5 }),
+    ]);
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+    expect((await getVariant(db, variant.id)).stock).toBe(5);
+  });
+});
+
+describe("short arrival with an unverified advance", () => {
+  test("no refund is owed for money not yet verified, and the amount to pay drops", async () => {
+    const db = await seededDb();
+    const { product, variant } = await variantOf(db, "airstride-running-sneakers", "Size 42");
+    await verifiedPreOrder(db, variant.id, 4, at(1));
+    const { orderNumber } = await placeOrder(db, checkout({ method: "BKASH", lines: [{ variantId: variant.id, qty: 3 }],
+      payment: { senderNumber: "01811111111", trxId: trx() } }), at(2));
+    const report = await receiveBatch(db, product.batchId!, { [variant.id]: 4 }, at(10));
+    const o = await orderRow(db, orderNumber);
+    expect(o.status).toBe("CANCELLED");
+    expect(o.refundDue).toBe(0);
+    expect(o.payNow).toBe(0);
+    expect(report.refunds).toEqual([
+      { orderNumber, phone: "01712345678", amount: 2205, verified: false, items: ["AirStride Running Sneakers (Size 42) × 3"] },
+    ]);
+  });
+
+  test("a payment verified after its line was dropped records the excess as a refund", async () => {
+    const db = await seededDb();
+    const { product, variant } = await variantOf(db, "airstride-running-sneakers", "Size 42");
+    const tee = (await variantOf(db, "oversized-cotton-tee", "M")).variant;
+    await verifiedPreOrder(db, variant.id, 4, at(1));
+    const { orderNumber } = await placeOrder(db, checkout({ method: "BKASH",
+      lines: [{ variantId: variant.id, qty: 3 }, { variantId: tee.id, qty: 1 }],
+      payment: { senderNumber: "01811111111", trxId: trx() } }), at(2));
+    const { payment } = await paymentOf(db, orderNumber);
+    await receiveBatch(db, product.batchId!, { [variant.id]: 4 }, at(10));
+    expect((await orderRow(db, orderNumber)).payNow).toBe(payment.amount - 2205);
+    await verifyPayment(db, payment.id);
+    const o = await orderRow(db, orderNumber);
+    expect(o.amountPaid).toBe(payment.amount);
+    expect(o.refundDue).toBe(2205);
+  });
 });

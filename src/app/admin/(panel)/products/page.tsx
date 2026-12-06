@@ -5,10 +5,12 @@ import { btnGhost, btnPrimary, card, input } from "@/components/ui";
 import { getDb } from "@/db/client";
 import { formatTaka } from "@/lib/domain/money";
 import { listAdminProducts } from "@/server/admin";
+import { requireAdmin } from "@/server/auth";
 
 export const metadata: Metadata = { title: "Products" };
 
 export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+  await requireAdmin();
   const { q } = await searchParams;
   const rows = await listAdminProducts(await getDb(), q);
   return (

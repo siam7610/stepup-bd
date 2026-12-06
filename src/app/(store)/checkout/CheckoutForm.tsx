@@ -25,7 +25,7 @@ export function CheckoutForm({
 }) {
   const router = useRouter();
   const { items, ready, dispatch } = useCart();
-  const { checking, notice } = useCartRefresh();
+  const { checking, notice, recheck } = useCartRefresh();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [district, setDistrict] = useState("Chandpur");
@@ -73,6 +73,8 @@ export function CheckoutForm({
           senderNumber: String(form.get("senderNumber") ?? ""),
           trxId: String(form.get("trxId") ?? ""),
         },
+        expectedTotal: pricing?.total,
+        expectedPayNow: pricing?.payNow,
       });
       if (res.ok) {
         dispatch({ type: "clear" });
@@ -80,6 +82,10 @@ export function CheckoutForm({
         return;
       }
       for (const id of res.variantIds) dispatch({ type: "remove", variantId: id });
+      if (res.code === "PRICE_CHANGED") {
+        recheck();
+        router.refresh(); // delivery fees come from the server page
+      }
       setError(res.message);
       window.scrollTo({ top: 0, behavior: "smooth" });
     });

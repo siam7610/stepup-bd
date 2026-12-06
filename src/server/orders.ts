@@ -21,11 +21,14 @@ export interface CheckoutInput {
   method: PaymentMethod;
   lines: { variantId: string; qty: number }[];
   payment?: { senderNumber: string; trxId: string };
+  /** What the customer was shown. If the server's price differs, the order is refused with PRICE_CHANGED. */
+  expectedTotal?: number;
+  expectedPayNow?: number;
 }
 
 export type CheckoutErrorCode =
   | "INVALID_INPUT" | "UNAVAILABLE" | "PREORDER_LIMIT" | "OUT_OF_STOCK"
-  | "DUPLICATE_TRX" | "ADVANCE_REQUIRES_ONLINE_PAYMENT" | "EMPTY_CART";
+  | "DUPLICATE_TRX" | "ADVANCE_REQUIRES_ONLINE_PAYMENT" | "EMPTY_CART" | "PRICE_CHANGED";
 
 export class CheckoutError extends Error {
   constructor(
@@ -97,6 +100,8 @@ const checkoutSchema = z
       .min(1, "Your cart is empty")
       .max(50),
     payment: z.object({ senderNumber: phoneField, trxId: trxIdField }).optional(),
+    expectedTotal: z.number().int().min(0).optional(),
+    expectedPayNow: z.number().int().min(0).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.method !== "COD" && !v.payment) {
@@ -188,6 +193,10 @@ export async function placeOrder(db: Db, raw: CheckoutInput, now = new Date()): 
         method: input.method,
         fees: settingsRow.deliveryFees,
       });
+      if ((input.expectedTotal !== undefined && input.expectedTotal !== pricing.total)
+        || (input.expectedPayNow !== undefined && input.expectedPayNow !== pricing.payNow)) {
+        throw new CheckoutError("PRICE_CHANGED", "Prices changed since you opened checkout");
+      }
 
       for (const l of lines) {
         const qty = l.pricing.qty;

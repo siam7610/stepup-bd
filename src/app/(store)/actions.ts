@@ -23,6 +23,7 @@ const FRIENDLY: Record<string, string> = {
   DUPLICATE_TRX: "This transaction ID was already used for another order. Please check it.",
   ADVANCE_REQUIRES_ONLINE_PAYMENT: "Pre-order items need an advance payment by bKash or Nagad.",
   EMPTY_CART: "Your cart is empty.",
+  PRICE_CHANGED: "Prices changed while you were checking out. We've updated your cart. Please check the new total before ordering.",
 };
 
 export async function placeOrderAction(input: CheckoutInput): Promise<PlaceOrderResult> {

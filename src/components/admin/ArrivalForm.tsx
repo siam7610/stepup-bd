@@ -27,25 +27,41 @@ export function ArrivalForm({ batchId, code, rows }: { batchId: string; code: st
   const [report, setReport] = useState<ArrivalReport | null>(null);
 
   if (report) {
+    const toSend = report.refunds.filter((r) => r.verified);
+    const toCheck = report.refunds.filter((r) => !r.verified);
     return (
       <div className={`${card} space-y-4 p-5`}>
         <h2 className="font-semibold text-emerald-300">Batch {code} marked as arrived ✓</h2>
         <p className="text-sm text-gray-300">{report.arrivedOrders.length} orders are ready to ship. Leftover units are now on sale as in-stock.</p>
-        {report.refunds.length > 0 ? (
+        {toSend.length > 0 ? (
           <div>
-            <h3 className="mb-2 text-sm font-semibold text-white">Refunds to send ({report.refunds.length})</h3>
+            <h3 className="mb-2 text-sm font-semibold text-white">Refunds to send ({toSend.length})</h3>
             <ul className="divide-y divide-line rounded-xl border border-line text-sm">
-              {report.refunds.map((r) => (
+              {toSend.map((r) => (
                 <li key={r.orderNumber} className="flex justify-between gap-3 p-3">
                   <span><b>{r.orderNumber}</b> · {r.phone}<span className="block text-xs text-gray-400">{r.items.join(", ")}</span></span>
                   <span className="font-semibold text-emerald-300">{formatTaka(r.amount)}</span>
                 </li>
               ))}
             </ul>
-            <button className={`${btnGhost} mt-3`} onClick={() => navigator.clipboard.writeText(report.refunds.map((r) => `${r.orderNumber}\t${r.phone}\t${r.amount}`).join("\n"))}>Copy refund list</button>
+            <button className={`${btnGhost} mt-3`} onClick={() => navigator.clipboard.writeText(toSend.map((r) => `${r.orderNumber}\t${r.phone}\t${r.amount}`).join("\n"))}>Copy refund list</button>
           </div>
         ) : (
-          <p className="text-sm text-gray-300">Every pre-order was filled. No refunds needed.</p>
+          <p className="text-sm text-gray-300">{report.refunds.length ? "No verified advances to refund." : "Every pre-order was filled. No refunds needed."}</p>
+        )}
+        {toCheck.length > 0 && (
+          <div>
+            <h3 className="mb-2 text-sm font-semibold text-white">Cancelled, advance not verified ({toCheck.length})</h3>
+            <p className="mb-2 text-xs text-gray-400">These customers' advances were never verified, so nothing is recorded as owed. If one of them did pay, refund that amount after checking the payment.</p>
+            <ul className="divide-y divide-line rounded-xl border border-line text-sm">
+              {toCheck.map((r) => (
+                <li key={r.orderNumber} className="flex justify-between gap-3 p-3">
+                  <span><b>{r.orderNumber}</b> · {r.phone}<span className="block text-xs text-gray-400">{r.items.join(", ")}</span></span>
+                  <span className="text-gray-400">up to {formatTaka(r.amount)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
     );

@@ -169,3 +169,27 @@ describe("expireStaleOrders", () => {
     expect((await getVariant(db, phone.id)).preorderReserved).toBe(0);
   });
 });
+
+describe("price shown vs price charged", () => {
+  test("an order is refused if the price changed after the customer saw it", async () => {
+    const db = await seededDb();
+    const { product, variant } = await variantOf(db, "oversized-cotton-tee", "M");
+    await db.update(products).set({ price: 900 }).where(eq(products.id, product.id));
+    const err = await placeOrder(
+      db, checkout({ lines: [{ variantId: variant.id, qty: 1 }], expectedTotal: 710, expectedPayNow: 0 }), NOW,
+    ).catch((e) => e);
+    expect(err).toBeInstanceOf(CheckoutError);
+    expect(err.code).toBe("PRICE_CHANGED");
+    expect((await getVariant(db, variant.id)).stock).toBe(10);
+    expect((await db.select({ n: count() }).from(orders))[0].n).toBe(0);
+  });
+
+  test("an order goes through when the expected amounts match", async () => {
+    const db = await seededDb();
+    const { variant } = await variantOf(db, "oversized-cotton-tee", "M");
+    const { orderNumber } = await placeOrder(
+      db, checkout({ lines: [{ variantId: variant.id, qty: 1 }], expectedTotal: 710, expectedPayNow: 0 }), NOW,
+    );
+    expect(orderNumber).toBe("SUB-10001");
+  });
+});

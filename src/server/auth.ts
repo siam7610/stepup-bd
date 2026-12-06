@@ -1,7 +1,7 @@
 import "server-only";
-import bcrypt from "bcryptjs";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { verifyPassword } from "./password";
 import { SESSION_COOKIE, SESSION_DAYS, sessionSecret, signSession, verifySession } from "./session";
 
 const WINDOW_MS = 15 * 60_000;
@@ -25,7 +25,7 @@ export async function login(email: string, password: string): Promise<LoginResul
   const f = failures.get(ip);
   if (f && now - f.first < WINDOW_MS && f.count >= MAX_FAILS) return "locked";
 
-  const ok = email.trim().toLowerCase() === adminEmail && (await bcrypt.compare(password, hash));
+  const ok = email.trim().toLowerCase() === adminEmail && (await verifyPassword(password, hash));
   if (!ok) {
     const fresh = !f || now - f.first >= WINDOW_MS;
     failures.set(ip, { count: fresh ? 1 : f.count + 1, first: fresh ? now : f.first });

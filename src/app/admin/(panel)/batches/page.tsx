@@ -4,11 +4,13 @@ import { BatchForm } from "@/components/admin/BatchForm";
 import { card } from "@/components/ui";
 import { getDb } from "@/db/client";
 import { listBatches } from "@/server/admin";
+import { requireAdmin } from "@/server/auth";
 
 export const metadata: Metadata = { title: "Import batches" };
 const STATUS: Record<string, string> = { ORDERING: "Taking pre-orders", IN_TRANSIT: "In transit", ARRIVED: "Arrived" };
 
 export default async function BatchesPage() {
+  await requireAdmin();
   const batches = await listBatches(await getDb());
   return (
     <div className="space-y-6">

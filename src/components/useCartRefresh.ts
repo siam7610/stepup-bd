@@ -1,15 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { refreshCartAction } from "@/app/(store)/actions";
 import { useCart } from "./CartProvider";
 
 /** Re-reads prices and availability from the server once the cart has loaded. */
-export function useCartRefresh(): { checking: boolean; notice: string | null } {
+export function useCartRefresh(): { checking: boolean; notice: string | null; recheck: () => void } {
   const { items, ready, dispatch } = useCart();
   const [checking, setChecking] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const done = useRef(false);
+  const [round, setRound] = useState(0);
 
   useEffect(() => {
     if (!ready || done.current) return;
@@ -30,7 +31,14 @@ export function useCartRefresh(): { checking: boolean; notice: string | null } {
       })
       .catch(() => {})
       .finally(() => setChecking(false));
-  }, [ready, items, dispatch]);
+  }, [ready, items, dispatch, round]);
 
-  return { checking, notice };
+  /** Fetch prices again, e.g. after the server refused an order because they changed. */
+  const recheck = useCallback(() => {
+    done.current = false;
+    setChecking(true);
+    setRound((r) => r + 1);
+  }, []);
+
+  return { checking, notice, recheck };
 }
