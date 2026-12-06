@@ -6,14 +6,10 @@ import { allocateArrival } from "@/lib/domain/allocation";
 import { canTransition, ORDER_STATUS_LABEL, statusAfterVerification } from "@/lib/domain/orderStatus";
 import type { Availability, BatchStatus, OrderStatus, PaymentMethod } from "@/lib/domain/types";
 import { notifyCustomer, type NotifyEvent } from "./notify";
+import { AdminError } from "./errors";
 import { releaseOrderStock } from "./orders";
 
-export class AdminError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "AdminError";
-  }
-}
+export { AdminError };
 
 type Notice = { orderNumber: string; phone: string; event: NotifyEvent };
 async function sendAll(notices: Notice[]) {

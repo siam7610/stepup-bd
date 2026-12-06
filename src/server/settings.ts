@@ -1,7 +1,9 @@
 import { eq } from "drizzle-orm";
+import { z } from "zod";
 import type { Executor } from "@/db/client";
 import { settings } from "@/db/schema";
 import type { DeliveryZone } from "@/lib/domain/types";
+import { AdminError } from "./errors";
 
 export interface StoreSettings {
   deliveryFees: Record<DeliveryZone, number>;
@@ -30,7 +32,22 @@ export async function getSettings(db: Executor): Promise<StoreSettings> {
   return { ...DEFAULT_SETTINGS, ...((row?.data as Partial<StoreSettings>) ?? {}) };
 }
 
-export async function updateSettings(db: Executor, s: StoreSettings): Promise<void> {
+const fee = z.number().int().min(0).max(5000);
+export const settingsSchema = z.object({
+  deliveryFees: z.object({ CHANDPUR: fee, INSIDE_DHAKA: fee, OUTSIDE_DHAKA: fee }),
+  defaultAdvancePercent: z.number().int().min(1).max(100),
+  bkashNumber: z.string().trim().min(5).max(20),
+  nagadNumber: z.string().trim().min(5).max(20),
+  supportPhone: z.string().trim().min(5).max(30),
+  address: z.string().trim().min(2).max(200),
+  facebookUrl: z.string().trim().max(200).optional(),
+  instagramUrl: z.string().trim().max(200).optional(),
+});
+
+export async function updateSettings(db: Executor, input: StoreSettings): Promise<void> {
+  const r = settingsSchema.safeParse(input);
+  if (!r.success) throw new AdminError(`Check ${r.error.issues[0]?.path.join(".")}: ${r.error.issues[0]?.message}`);
+  const s = r.data;
   await db
     .insert(settings)
     .values({ id: 1, data: s })
