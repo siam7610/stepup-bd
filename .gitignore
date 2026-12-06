@@ -45,3 +45,7 @@ next-env.d.ts
 .env*.local
 .env
 !.env.example
+
+.open-next/
+.wrangler/
+.dev.vars
