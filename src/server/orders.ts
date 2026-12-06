@@ -296,13 +296,15 @@ export async function placeOrder(db: Db, raw: CheckoutInput, now = new Date()): 
 
 /** Puts an order's stock back: in-stock lines to shelf stock, pre-order lines out of the reservation. */
 export async function releaseOrderStock(tx: Executor, orderId: string, onlyItemIds?: string[]): Promise<void> {
-  const items = await tx
-    .select()
+  const rows = await tx
+    .select({ it: orderItems, batchStatus: batches.status })
     .from(orderItems)
+    .leftJoin(batches, eq(orderItems.batchId, batches.id))
     .where(and(eq(orderItems.orderId, orderId), eq(orderItems.cancelled, false)));
-  for (const it of items) {
+  for (const { it, batchStatus } of rows) {
     if (onlyItemIds && !onlyItemIds.includes(it.id)) continue;
-    if (it.kind === "IN_STOCK") {
+    // A pre-order line whose batch already arrived holds real units: they go back on the shelf.
+    if (it.kind === "IN_STOCK" || batchStatus === "ARRIVED") {
       await tx.update(variants).set({ stock: sql`${variants.stock} + ${it.qty}` }).where(eq(variants.id, it.variantId));
     } else {
       await tx

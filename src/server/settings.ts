@@ -29,3 +29,10 @@ export async function getSettings(db: Executor): Promise<StoreSettings> {
   const [row] = await db.select().from(settings).where(eq(settings.id, 1));
   return { ...DEFAULT_SETTINGS, ...((row?.data as Partial<StoreSettings>) ?? {}) };
 }
+
+export async function updateSettings(db: Executor, s: StoreSettings): Promise<void> {
+  await db
+    .insert(settings)
+    .values({ id: 1, data: s })
+    .onConflictDoUpdate({ target: settings.id, set: { data: s, updatedAt: new Date() } });
+}
