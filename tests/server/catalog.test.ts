@@ -40,3 +40,15 @@ test("categories and active batch", async () => {
   ]);
   expect((await getActiveBatch(db))?.code).toBe("CN-JAN27");
 });
+
+test("cart refresh returns current price and availability per variant", async () => {
+  const { getCartVariants } = await import("@/server/catalog");
+  const { variantOf } = await import("./helpers");
+  const db = await seededDb();
+  const tee = (await variantOf(db, "oversized-cotton-tee", "M")).variant;
+  const phone = (await variantOf(db, "nova-x5-smartphone", "Ocean Blue")).variant;
+  const r = await getCartVariants(db, [tee.id, phone.id, "missing"]);
+  expect(r[tee.id]).toMatchObject({ unitPrice: 650, kind: "IN_STOCK", available: true, advancePercent: 30 });
+  expect(r[phone.id]).toMatchObject({ unitPrice: 18999, kind: "PRE_ORDER", available: true, advancePercent: 50 });
+  expect(r.missing).toBeNull();
+});

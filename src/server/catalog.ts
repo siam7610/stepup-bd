@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, ilike, lte, ne, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, lte, ne, type SQL } from "drizzle-orm";
 import type { Executor } from "@/db/client";
 import { batches, categories, products, variants } from "@/db/schema";
 import type { Availability, BatchStatus } from "@/lib/domain/types";
@@ -170,4 +170,45 @@ export async function getActiveBatch(db: Executor): Promise<Batch | null> {
     .orderBy(asc(batches.expectedArrival))
     .limit(1);
   return b ? { id: b.id, code: b.code, name: b.name, status: b.status, expectedArrival: b.expectedArrival } : null;
+}
+
+export interface CartVariantInfo {
+  slug: string;
+  name: string;
+  variantLabel: string;
+  image: string;
+  unitPrice: number;
+  kind: "IN_STOCK" | "PRE_ORDER";
+  advancePercent: number;
+  available: boolean;
+}
+
+/** Current price/availability for cart lines; null when the variant no longer exists. */
+export async function getCartVariants(db: Executor, ids: string[]): Promise<Record<string, CartVariantInfo | null>> {
+  const out: Record<string, CartVariantInfo | null> = Object.fromEntries(ids.map((id) => [id, null]));
+  if (!ids.length) return out;
+  const [rows, s] = await Promise.all([
+    db
+      .select({ v: variants, p: products })
+      .from(variants)
+      .innerJoin(products, eq(variants.productId, products.id))
+      .where(inArray(variants.id, ids)),
+    getSettings(db),
+  ]);
+  for (const { v, p } of rows) {
+    const remaining = v.preorderLimit == null ? null : v.preorderLimit - v.preorderReserved;
+    out[v.id] = {
+      slug: p.slug,
+      name: p.name,
+      variantLabel: v.label,
+      image: p.images[0] ?? FALLBACK_IMAGE,
+      unitPrice: v.priceOverride ?? p.price,
+      kind: p.availability === "PRE_ORDER" ? "PRE_ORDER" : "IN_STOCK",
+      advancePercent: p.advancePercent ?? s.defaultAdvancePercent,
+      available:
+        p.isActive &&
+        (p.availability === "IN_STOCK" ? v.stock > 0 : p.availability === "PRE_ORDER" ? remaining == null || remaining > 0 : false),
+    };
+  }
+  return out;
 }
